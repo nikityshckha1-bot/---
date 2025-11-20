@@ -25,6 +25,25 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
+## Configure Supabase
+
+1. Create a project on [Supabase](https://supabase.com) and note the **Project URL** and **anon public key** (Settings → API).
+2. Duplicate `.env.example` into a new `.env` file and paste your credentials:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+3. Restart the dev server so Expo picks up the env variables:
+
+   ```bash
+   npx expo start --clear
+   ```
+
+4. Open the **Home** tab in the app: внизу появится блок «Supabase статус», который подскажет, увидело ли приложение ваши ключи.
+
+Из коробки подключён `@supabase/supabase-js` с хранением токенов в `AsyncStorage`, так что можно сразу добавлять таблицы, аутентификацию и RPC-функции.
+
 ## Get a fresh project
 
 When you're ready, run:

@@ -1,13 +1,62 @@
+import { useEffect, useState } from 'react';
+
 import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet } from 'react-native';
 
 import { HelloWave } from '@/components/hello-wave';
 import ParallaxScrollView from '@/components/parallax-scroll-view';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import { Link, router } from 'expo-router';
+import { hasSupabaseCredentials, supabase } from '@/lib/supabaseClient';
+import { useAuth } from '@/providers/AuthProvider';
 
 export default function HomeScreen() {
+  const { user, signOut } = useAuth();
+  const [supabaseStatus, setSupabaseStatus] = useState<'checking' | 'ready' | 'error'>('checking');
+  const [supabaseMessage, setSupabaseMessage] = useState('Проверяем настройки Supabase...');
+
+  useEffect(() => {
+    if (!hasSupabaseCredentials) {
+      setSupabaseStatus('error');
+      setSupabaseMessage(
+        'Добавь EXPO_PUBLIC_SUPABASE_URL и EXPO_PUBLIC_SUPABASE_ANON_KEY в .env, затем перезапусти Expo.',
+      );
+      return;
+    }
+
+    let isMounted = true;
+
+    const verifyClient = async () => {
+      try {
+        await supabase.auth.getSession();
+        if (isMounted) {
+          setSupabaseStatus('ready');
+          setSupabaseMessage('Supabase сконфигурирован. Можно читать/писать данные из БД.');
+        }
+      } catch (error) {
+        if (isMounted) {
+          setSupabaseStatus('error');
+          setSupabaseMessage(
+            error instanceof Error
+              ? error.message
+              : 'Не удалось связаться с Supabase. Проверь ключи и интернет.',
+          );
+        }
+      }
+    };
+
+    verifyClient();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleGoToSignIn = () => {
+    router.push('/(auth)/sign-in');
+  };
+
   return (
     <ParallaxScrollView
       headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
@@ -35,6 +84,15 @@ export default function HomeScreen() {
           </ThemedText>{' '}
           to open developer tools.
         </ThemedText>
+      </ThemedView>
+      <ThemedView style={[styles.stepContainer, styles.catContainer]}>
+        <ThemedText type="subtitle">Котик для настроения</ThemedText>
+        <Image
+          source={{ uri: 'https://placekitten.com/600/400' }}
+          style={styles.catImage}
+          contentFit="cover"
+          transition={200}
+        />
       </ThemedView>
       <ThemedView style={styles.stepContainer}>
         <Link href="/modal">
@@ -74,6 +132,36 @@ export default function HomeScreen() {
           <ThemedText type="defaultSemiBold">app-example</ThemedText>.
         </ThemedText>
       </ThemedView>
+      <ThemedView style={styles.stepContainer}>
+        <ThemedText type="subtitle">Supabase статус</ThemedText>
+        <ThemedText>
+          {supabaseStatus === 'ready'
+            ? 'Подключение успешно.'
+            : supabaseStatus === 'checking'
+              ? 'Инициализация...'
+              : 'Нужны действия.'}
+        </ThemedText>
+        <ThemedText style={styles.statusMessage}>{supabaseMessage}</ThemedText>
+        {supabaseStatus === 'checking' && <ActivityIndicator />}
+      </ThemedView>
+      <ThemedView style={styles.stepContainer}>
+        <ThemedText type="subtitle">Аккаунт</ThemedText>
+        {user ? (
+          <>
+            <ThemedText>Ты вошёл как {user.email ?? 'пользователь'}.</ThemedText>
+            <Pressable style={styles.signOutButton} onPress={signOut}>
+              <ThemedText type="defaultSemiBold">Выйти</ThemedText>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <ThemedText>Не авторизован. Нажми, чтобы открыть экран входа.</ThemedText>
+            <Pressable style={styles.signInButton} onPress={handleGoToSignIn}>
+              <ThemedText type="defaultSemiBold">Войти</ThemedText>
+            </Pressable>
+          </>
+        )}
+      </ThemedView>
     </ParallaxScrollView>
   );
 }
@@ -94,5 +182,30 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     position: 'absolute',
+  },
+  statusMessage: {
+    opacity: 0.75,
+  },
+  signOutButton: {
+    marginTop: 8,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderRadius: 12,
+    backgroundColor: '#fde047',
+  },
+  signInButton: {
+    marginTop: 8,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderRadius: 12,
+    backgroundColor: '#93c5fd',
+  },
+  catContainer: {
+    gap: 12,
+  },
+  catImage: {
+    width: '100%',
+    aspectRatio: 3 / 2,
+    borderRadius: 16,
   },
 });
