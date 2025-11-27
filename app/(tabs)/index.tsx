@@ -1,211 +1,367 @@
 import { useEffect, useState } from 'react';
-
-import { Image } from 'expo-image';
-import { ActivityIndicator, Platform, Pressable, StyleSheet } from 'react-native';
-
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet } from 'react-native';
+import { router } from 'expo-router';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Link, router } from 'expo-router';
-import { hasSupabaseCredentials, supabase } from '@/lib/supabaseClient';
+import { supabase } from '@/lib/supabaseClient';
 import { useAuth } from '@/providers/AuthProvider';
+
+type Profile = {
+  id: string;
+  full_name: string | null;
+};
+
+type Child = {
+  id: string;
+  name: string;
+  birth_date: string | null;
+};
+
+type Task = {
+  id: string;
+  title: string;
+  status: string;
+  due_date: string | null;
+  priority: string;
+};
+
+type Event = {
+  id: string;
+  title: string;
+  start_time: string;
+  type: string;
+};
 
 export default function HomeScreen() {
   const { user, signOut } = useAuth();
-  const [supabaseStatus, setSupabaseStatus] = useState<'checking' | 'ready' | 'error'>('checking');
-  const [supabaseMessage, setSupabaseMessage] = useState('Проверяем настройки Supabase...');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [children, setChildren] = useState<Child[]>([]);
+  const [upcomingTasks, setUpcomingTasks] = useState<Task[]>([]);
+  const [upcomingEvents, setUpcomingEvents] = useState<Event[]>([]);
 
-  useEffect(() => {
-    if (!hasSupabaseCredentials) {
-      setSupabaseStatus('error');
-      setSupabaseMessage(
-        'Добавь EXPO_PUBLIC_SUPABASE_URL и EXPO_PUBLIC_SUPABASE_ANON_KEY в .env, затем перезапусти Expo.',
-      );
-      return;
-    }
+  const loadData = async () => {
+    if (!user) return;
 
-    let isMounted = true;
+    try {
+      // Загружаем профиль
+      const { data: profileData } = await supabase
+        .from('profiles')
+        .select('id, full_name')
+        .eq('id', user.id)
+        .single();
 
-    const verifyClient = async () => {
-      try {
-        await supabase.auth.getSession();
-        if (isMounted) {
-          setSupabaseStatus('ready');
-          setSupabaseMessage('Supabase сконфигурирован. Можно читать/писать данные из БД.');
-        }
-      } catch (error) {
-        if (isMounted) {
-          setSupabaseStatus('error');
-          setSupabaseMessage(
-            error instanceof Error
-              ? error.message
-              : 'Не удалось связаться с Supabase. Проверь ключи и интернет.',
-          );
-        }
+      setProfile(profileData);
+
+      // Получаем группу пользователя
+      const { data: groupMember } = await supabase
+        .from('co_parent_group_members')
+        .select('group_id')
+        .eq('user_id', user.id)
+        .eq('status', 'accepted')
+        .single();
+
+      if (groupMember) {
+        // Загружаем детей
+        const { data: childrenData } = await supabase
+          .from('children')
+          .select('id, name, birth_date')
+          .eq('group_id', groupMember.group_id)
+          .order('name');
+
+        setChildren(childrenData || []);
+
+        // Загружаем ближайшие задачи (не выполненные, отсортированные по дате)
+        const { data: tasksData } = await supabase
+          .from('tasks')
+          .select('id, title, status, due_date, priority')
+          .eq('group_id', groupMember.group_id)
+          .in('status', ['pending', 'in_progress'])
+          .order('due_date', { nullsFirst: false })
+          .limit(5);
+
+        setUpcomingTasks(tasksData || []);
+
+        // Загружаем ближайшие события (на ближайшие 7 дней)
+        const today = new Date();
+        const nextWeek = new Date();
+        nextWeek.setDate(today.getDate() + 7);
+
+        const { data: eventsData } = await supabase
+          .from('events')
+          .select('id, title, start_time, type')
+          .eq('group_id', groupMember.group_id)
+          .gte('start_time', today.toISOString())
+          .lte('start_time', nextWeek.toISOString())
+          .order('start_time')
+          .limit(5);
+
+        setUpcomingEvents(eventsData || []);
       }
-    };
-
-    verifyClient();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  const handleGoToSignIn = () => {
-    router.push('/(auth)/sign-in');
+    } catch (error) {
+      console.error('Error loading data:', error);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   };
 
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={[styles.stepContainer, styles.catContainer]}>
-        <ThemedText type="subtitle">Котик для настроения</ThemedText>
-        <Image
-          source={{ uri: 'https://placekitten.com/600/400' }}
-          style={styles.catImage}
-          contentFit="cover"
-          transition={200}
-        />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  useEffect(() => {
+    loadData();
+  }, [user]);
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadData();
+  };
+
+  if (loading) {
+    return (
+      <ThemedView style={styles.centerContainer}>
+        <ActivityIndicator size="large" />
+        <ThemedText style={styles.loadingText}>Загрузка...</ThemedText>
       </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
+    );
+  }
+
+  const greeting = profile?.full_name || user?.email?.split('@')[0] || 'Родитель';
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+      <ThemedView style={styles.header}>
+        <ThemedText type="title">Привет, {greeting}! 👋</ThemedText>
+        <Pressable onPress={signOut} style={styles.signOutButton}>
+          <ThemedText style={styles.signOutText}>Выйти</ThemedText>
+        </Pressable>
       </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Supabase статус</ThemedText>
-        <ThemedText>
-          {supabaseStatus === 'ready'
-            ? 'Подключение успешно.'
-            : supabaseStatus === 'checking'
-              ? 'Инициализация...'
-              : 'Нужны действия.'}
-        </ThemedText>
-        <ThemedText style={styles.statusMessage}>{supabaseMessage}</ThemedText>
-        {supabaseStatus === 'checking' && <ActivityIndicator />}
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Аккаунт</ThemedText>
-        {user ? (
-          <>
-            <ThemedText>Ты вошёл как {user.email ?? 'пользователь'}.</ThemedText>
-            <Pressable style={styles.signOutButton} onPress={signOut}>
-              <ThemedText type="defaultSemiBold">Выйти</ThemedText>
+
+      {/* Дети */}
+      <ThemedView style={styles.section}>
+        <ThemedText type="subtitle">Дети</ThemedText>
+        {children.length === 0 ? (
+          <ThemedView style={styles.emptyState}>
+            <ThemedText style={styles.emptyText}>Дети ещё не добавлены</ThemedText>
+            <Pressable style={styles.addButton} onPress={() => router.push('/children')}>
+              <ThemedText style={styles.addButtonText}>+ Добавить ребёнка</ThemedText>
             </Pressable>
-          </>
+          </ThemedView>
         ) : (
-          <>
-            <ThemedText>Не авторизован. Нажми, чтобы открыть экран входа.</ThemedText>
-            <Pressable style={styles.signInButton} onPress={handleGoToSignIn}>
-              <ThemedText type="defaultSemiBold">Войти</ThemedText>
-            </Pressable>
-          </>
+          <ThemedView style={styles.childrenList}>
+            {children.map((child) => (
+              <ThemedView key={child.id} style={styles.childCard}>
+                <ThemedText type="defaultSemiBold">{child.name}</ThemedText>
+                {child.birth_date && (
+                  <ThemedText style={styles.childInfo}>
+                    {new Date(child.birth_date).toLocaleDateString('ru-RU')}
+                  </ThemedText>
+                )}
+              </ThemedView>
+            ))}
+          </ThemedView>
         )}
       </ThemedView>
-    </ParallaxScrollView>
+
+      {/* Ближайшие задачи */}
+      <ThemedView style={styles.section}>
+        <ThemedText type="subtitle">Ближайшие задачи</ThemedText>
+        {upcomingTasks.length === 0 ? (
+          <ThemedView style={styles.emptyState}>
+            <ThemedText style={styles.emptyText}>Нет активных задач</ThemedText>
+            <Pressable style={styles.addButton} onPress={() => router.push('/tasks')}>
+              <ThemedText style={styles.addButtonText}>+ Создать задачу</ThemedText>
+            </Pressable>
+          </ThemedView>
+        ) : (
+          <ThemedView style={styles.tasksList}>
+            {upcomingTasks.map((task) => (
+              <ThemedView key={task.id} style={styles.taskCard}>
+                <ThemedView style={styles.taskHeader}>
+                  <ThemedText type="defaultSemiBold" style={styles.taskTitle}>
+                    {task.title}
+                  </ThemedText>
+                  <ThemedView
+                    style={[
+                      styles.priorityBadge,
+                      task.priority === 'high' && styles.priorityHigh,
+                      task.priority === 'low' && styles.priorityLow,
+                    ]}>
+                    <ThemedText style={styles.priorityText}>{task.priority}</ThemedText>
+                  </ThemedView>
+                </ThemedView>
+                {task.due_date && (
+                  <ThemedText style={styles.taskDate}>
+                    До {new Date(task.due_date).toLocaleDateString('ru-RU')}
+                  </ThemedText>
+                )}
+              </ThemedView>
+            ))}
+          </ThemedView>
+        )}
+      </ThemedView>
+
+      {/* Ближайшие события */}
+      <ThemedView style={styles.section}>
+        <ThemedText type="subtitle">Ближайшие события</ThemedText>
+        {upcomingEvents.length === 0 ? (
+          <ThemedView style={styles.emptyState}>
+            <ThemedText style={styles.emptyText}>Нет запланированных событий</ThemedText>
+            <Pressable style={styles.addButton} onPress={() => router.push('/calendar')}>
+              <ThemedText style={styles.addButtonText}>+ Добавить событие</ThemedText>
+            </Pressable>
+          </ThemedView>
+        ) : (
+          <ThemedView style={styles.eventsList}>
+            {upcomingEvents.map((event) => (
+              <ThemedView key={event.id} style={styles.eventCard}>
+                <ThemedText type="defaultSemiBold">{event.title}</ThemedText>
+                <ThemedText style={styles.eventDate}>
+                  {new Date(event.start_time).toLocaleString('ru-RU', {
+                    day: 'numeric',
+                    month: 'long',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </ThemedText>
+              </ThemedView>
+            ))}
+          </ThemedView>
+        )}
+      </ThemedView>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  container: {
+    flex: 1,
   },
-  stepContainer: {
-    gap: 8,
+  content: {
+    padding: 20,
+    gap: 24,
+  },
+  centerContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+  },
+  loadingText: {
+    opacity: 0.7,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 8,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-  },
-  statusMessage: {
-    opacity: 0.75,
-  },
   signOutButton: {
-    marginTop: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderRadius: 12,
-    backgroundColor: '#fde047',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(220, 38, 38, 0.1)',
   },
-  signInButton: {
-    marginTop: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderRadius: 12,
-    backgroundColor: '#93c5fd',
+  signOutText: {
+    color: '#dc2626',
+    fontSize: 14,
   },
-  catContainer: {
+  section: {
     gap: 12,
   },
-  catImage: {
-    width: '100%',
-    aspectRatio: 3 / 2,
-    borderRadius: 16,
+  emptyState: {
+    padding: 20,
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderRadius: 12,
+    borderStyle: 'dashed',
+  },
+  emptyText: {
+    opacity: 0.6,
+    textAlign: 'center',
+  },
+  addButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: '#7c5dfa',
+  },
+  addButtonText: {
+    color: '#fff',
+    fontSize: 14,
+  },
+  childrenList: {
+    gap: 12,
+  },
+  childCard: {
+    padding: 16,
+    borderRadius: 12,
+    backgroundColor: 'rgba(124, 93, 250, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(124, 93, 250, 0.3)',
+  },
+  childInfo: {
+    marginTop: 4,
+    opacity: 0.7,
+    fontSize: 14,
+  },
+  tasksList: {
+    gap: 12,
+  },
+  taskCard: {
+    padding: 16,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: '#ddd',
+  },
+  taskHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  taskTitle: {
+    flex: 1,
+  },
+  priorityBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: '#fbbf24',
+  },
+  priorityHigh: {
+    backgroundColor: '#ef4444',
+  },
+  priorityLow: {
+    backgroundColor: '#10b981',
+  },
+  priorityText: {
+    color: '#fff',
+    fontSize: 12,
+    textTransform: 'capitalize',
+  },
+  taskDate: {
+    fontSize: 14,
+    opacity: 0.7,
+  },
+  eventsList: {
+    gap: 12,
+  },
+  eventCard: {
+    padding: 16,
+    borderRadius: 12,
+    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(59, 130, 246, 0.3)',
+  },
+  eventDate: {
+    marginTop: 4,
+    opacity: 0.7,
+    fontSize: 14,
   },
 });
